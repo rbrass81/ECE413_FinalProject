@@ -1,9 +1,15 @@
+#include <Adafruit_TinyUSB.h>
+const int soilPin = A4;
+
 void setup() {
-  // put your setup code here, to run once:
-  Serial.Begin
+  Serial.begin(115200);
+  analogReadResolution(12);
 }
 
 void loop() {
-  // put your main code here, to run repeatedly:
+  int moisture = analogRead(soilPin);
 
+  Serial.println(moisture);
+
+  delay(1000);
 }
