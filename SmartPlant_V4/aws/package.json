@@ -1,0 +1,11 @@
+{
+    "type": "module",
+    "private": true,
+    "dependencies": {
+        "@aws-sdk/client-dynamodb": "^3.0.0",
+        "@aws-sdk/lib-dynamodb": "^3.0.0",
+        "@aws-sdk/client-iot-data-plane": "^3.0.0",
+        "bcryptjs": "^3.0.2",
+        "jwt-simple": "^0.5.6"
+    }
+}

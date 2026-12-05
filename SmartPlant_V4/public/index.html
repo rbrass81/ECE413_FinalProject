@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SmartPlant | Irrigation</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <!-- Navigation: live-only account controls are enabled by app.js. -->
+    <header>
+        <a class="brand" href="#home">🌱 SmartPlant</a>
+        <nav>
+            <a href="#home">Home</a>
+            <a href="#dashboard">Dashboard</a>
+            <a href="#devices">Devices</a>
+            <a id="account" href="#login" hidden>Login</a>
+            <button id="logout" hidden>Log out</button>
+        </nav>
+    </header>
+
+    <!-- The JavaScript renderer fills the current page and status messages. -->
+    <main>
+        <div id="banner" class="banner"></div>
+        <div id="notice" role="status" aria-live="polite"></div>
+        <section id="view"></section>
+    </main>
+
+    <footer>ECE 413 · University of Arizona · Smart irrigation project</footer>
+
+    <!-- Load configuration before the application code. -->
+    <script src="config.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
