@@ -1,0 +1,14 @@
+{
+    "name": "smartplant-lecture",
+    "version": "3.0.0",
+    "private": true,
+    "scripts": {
+        "start": "node server.js",
+        "host": "node host.js"
+    },
+    "dependencies": {
+        "express": "^4.21.2",
+        "bcryptjs": "^3.0.2",
+        "jwt-simple": "^0.5.6"
+    }
+}

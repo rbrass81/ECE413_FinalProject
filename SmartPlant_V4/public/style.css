@@ -1,0 +1,272 @@
+/* Base layout, typography, and shared components. */
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font: 16px/1.55 system-ui,sans-serif;
+    color: #203c32;
+    background: #f2f6f1;
+}
+
+header {
+    background: #fff;
+    border-bottom: 1px solid #d8e4da;
+    padding: 18px max(4vw,16px);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+}
+
+a {
+    color: #25664b;
+    text-decoration: none;
+}
+
+a: hover {
+    text-decoration: underline;
+}
+
+.brand {
+    font-size: 24px;
+    font-weight: 800;
+}
+
+nav {
+    display: flex;
+    gap: 18px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+main {
+    max-width: 1100px;
+    margin: auto;
+    padding: 24px 18px;
+    min-height: 80vh;
+}
+
+h1 {
+    font-size: clamp(28px,5vw,44px);
+    line-height: 1.15;
+    margin: 20px 0 12px;
+}
+
+h2 {
+    margin: 0 0 12px;
+}
+
+p {
+    margin: 8px 0 16px;
+}
+
+.banner {
+    background: #fff4d5;
+    border: 1px solid #e9d7a4;
+    padding: 12px 16px;
+    border-radius: 10px;
+    margin-bottom: 16px;
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr));
+    gap: 20px;
+}
+
+.panel {
+    background: white;
+    border: 1px solid #dbe6db;
+    border-radius: 16px;
+    padding: 24px;
+    box-shadow: 0 4px 20px #234a3210;
+}
+
+.hero {
+    padding: 36px;
+    background: #e0ede1;
+    border-radius: 18px;
+    margin-bottom: 24px;
+}
+
+.muted {
+    color: #5d7166;
+    font-size: 14px;
+}
+
+.reading {
+    font-size: 56px;
+    font-weight: 750;
+    line-height: 1.2;
+}
+
+.bar {
+    height: 12px;
+    background: #e4ece5;
+    border-radius: 20px;
+    overflow: hidden;
+    margin: 12px 0;
+}
+
+.bar span {
+    display: block;
+    height: 100%;
+    background: #399663;
+}
+
+.line {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid #edf0ed;
+}
+
+.controls {
+    display: grid;
+    gap: 10px;
+    margin-top: 18px;
+}
+
+button,.btn {
+    border: 0;
+    border-radius: 8px;
+    background: #236646;
+    color: white;
+    padding: 10px 15px;
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-block;
+}
+
+button.secondary {
+    background: #e4eee6;
+    color: #254b36;
+}
+
+button: disabled {
+    opacity: .45;
+    cursor: not-allowed;
+}
+
+input,select {
+    font: inherit;
+    border: 1px solid #bacdbf;
+    border-radius: 8px;
+    padding: 10px;
+    width: 100%;
+    background: #fff;
+}
+
+label {
+    display: block;
+    font-weight: 600;
+}
+
+form {
+    display: grid;
+    gap: 12px;
+    max-width: 440px;
+}
+
+form.inline {
+    grid-template-columns: 1fr auto;
+    max-width: none;
+    align-items: end;
+}
+
+.error {
+    color: #a12a21;
+}
+
+.ok {
+    color: #25664b;
+}
+
+#notice:not(:empty) {
+    padding: 12px;
+    background: #fff;
+    border-radius: 8px;
+    margin-bottom: 12px;
+}
+
+footer {
+    text-align: center;
+    padding: 24px;
+    color: #607468;
+}
+
+small {
+    display: block;
+}
+
+.status {
+    font-weight: 700;
+}
+
+.warn {
+    color: #9a5b13;
+}
+
+code {
+    overflow-wrap: anywhere;
+}
+
+button: focus-visible,a:focus-visible,input:focus-visible,select:focus-visible {
+    outline: 3px solid #6bb98b;
+    outline-offset: 2px;
+}
+
+/* Stack forms and tighten spacing on small screens. */
+@media (max-width: 600px) {
+    nav {
+        gap: 12px;
+    }
+    .panel {
+        padding: 18px;
+    }
+    .hero {
+        padding: 22px;
+    }
+    form.inline {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Visibility and sensor calibration controls. */
+[hidden] {
+    display: none!important;
+}
+
+.calibration {
+    border-top: 1px solid #dbe6db;
+    padding-top: 12px;
+}
+
+.calibration summary,summary {
+    cursor: pointer;
+    font-weight: 650;
+}
+
+.calibrate {
+    margin: 12px 0;
+    grid-template-columns: repeat(2,minmax(0,1fr));
+    max-width: none;
+}
+
+.calibrate button {
+    grid-column: 1/-1;
+}
+
+.calibration p {
+    margin: 8px 0;
+}
+
+.reading {
+    font-variant-numeric: tabular-nums;
+}
+
