@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+
+# AWS and firmware credentials
+secrets.h
+.env
+.env.*
+*.pem
+*.key
+*.crt
+*.cert
+*.p12
+*.pfx
+
+# Deployment packages
+lambda.zip
+
+# Operating system files
+.DS_Store
