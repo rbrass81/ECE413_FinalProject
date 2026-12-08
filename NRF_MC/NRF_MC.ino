@@ -37,18 +37,31 @@ const int totalPulses = 4;
 
 bool pumpRunning = false;
 bool wateringActive = false;
-
-// Tracks how the watering sequence was started
 bool manualWatering = false;
 
 int pulseCount = 0;
+
 unsigned long pulseStartMillis = 0;
+unsigned long remainingPulseTime = pulseOnTime;
+
+// ==================================================
+// PAUSED WATERING CONFIGURATION
+// ==================================================
+
+bool wateringPaused = false;
+bool interruptedPulse = false;
+bool waitingToResume = false;
+
+unsigned long reconnectMillis = 0;
+
+const unsigned long reconnectDelay = 2000;
 
 // ==================================================
 // AUTOMATIC WATERING CONFIGURATION
 // ==================================================
 
 bool automaticMode = false;
+bool automaticPaused = false;
 bool hasWatered = false;
 
 unsigned long lastWateringMillis = 0;
@@ -56,6 +69,13 @@ const unsigned long wateringCooldown = 60000;
 
 int wateringCycles = 0;
 const int maxWateringCycles = 3;
+
+// 30-minute lockout
+
+const unsigned long cycleResetTime = 1800000UL;
+
+bool cycleLockout = false;
+unsigned long lockoutStartMillis = 0;
 
 // ==================================================
 // COMMAND CONFIGURATION
@@ -74,7 +94,10 @@ unsigned long lastPumpOff = 0;
 bool pumpHasStarted = false;
 bool pumpHasStopped = false;
 
+volatile bool disconnectPending = false;
+
 void printTimestamp() {
+
   Serial.print("[");
   Serial.print(millis());
   Serial.print(" ms] ");
@@ -85,6 +108,7 @@ void printTimestamp() {
 // ==================================================
 
 void connectCallback(uint16_t conn_handle) {
+
   Serial.println();
 
   printTimestamp();
@@ -98,6 +122,8 @@ void connectCallback(uint16_t conn_handle) {
 
 void disconnectCallback(uint16_t conn_handle,
                         uint8_t reason) {
+
+  disconnectPending = true;
 
   unsigned long disconnectTime = millis();
 
@@ -119,6 +145,7 @@ void disconnectCallback(uint16_t conn_handle,
   Serial.println(reason, HEX);
 
   switch (reason) {
+
     case 0x08:
       Serial.println("Connection supervision timeout");
       break;
@@ -153,12 +180,14 @@ void disconnectCallback(uint16_t conn_handle,
   }
 
   if (pumpHasStarted) {
+
     Serial.print("Time since last pump ON: ");
     Serial.print(disconnectTime - lastPumpOn);
     Serial.println(" ms");
   }
 
   if (pumpHasStopped) {
+
     Serial.print("Time since last pump OFF: ");
     Serial.print(disconnectTime - lastPumpOff);
     Serial.println(" ms");
@@ -171,6 +200,7 @@ void disconnectCallback(uint16_t conn_handle,
   Serial.println(wateringActive ? "ACTIVE" : "INACTIVE");
 
   if (wateringActive) {
+
     Serial.print("Watering type: ");
     Serial.println(manualWatering ? "MANUAL" : "AUTOMATIC");
 
@@ -215,7 +245,7 @@ void setupBluetooth() {
 }
 
 // ==================================================
-// SOIL MOISTURE READING
+// READ SOIL MOISTURE
 // ==================================================
 
 void readSoilMoisture() {
@@ -262,75 +292,60 @@ void transmitData() {
 }
 
 // ==================================================
-// START INDIVIDUAL PUMP PULSE
+// START 30-MINUTE LOCKOUT
 // ==================================================
 
-void startPulse() {
+void startCycleLockout() {
 
-  nrf_gpio_pin_set(PUMP_PIN);
-
-  pumpRunning = true;
-
-  pulseStartMillis = millis();
-
-  lastPumpOn = pulseStartMillis;
-  pumpHasStarted = true;
-
-  pulseCount++;
-
-  printTimestamp();
-
-  Serial.print("Pump ON - Pulse ");
-  Serial.print(pulseCount);
-  Serial.print("/");
-  Serial.println(totalPulses);
-}
-
-// ==================================================
-// START WATERING SEQUENCE
-// ==================================================
-
-void startPump(bool isManual) {
-
-  // Do not start another sequence while one is active
-  if (wateringActive) {
-    Serial.println("Watering already active");
+  if (cycleLockout) {
     return;
   }
 
-  // A connection is required to start a new sequence
-  if (!Bluefruit.connected()) {
-    Serial.println("Cannot start: BLE disconnected");
-    return;
-  }
-
-  wateringActive = true;
-
-  // Remember what initiated this watering sequence
-  manualWatering = isManual;
-
-  pulseCount = 0;
+  cycleLockout = true;
+  lockoutStartMillis = millis();
 
   printTimestamp();
 
-  if (manualWatering) {
-    Serial.println("Starting MANUAL watering sequence");
-  } else {
-    Serial.println("Starting AUTOMATIC watering sequence");
-  }
-
-  startPulse();
+  Serial.println("Maximum automatic watering cycles reached");
+  Serial.println("Starting 30-minute watering lockout");
+  Serial.println("Automatic mode remains enabled");
 }
 
 // ==================================================
-// STOP WATERING SEQUENCE
+// CHECK 30-MINUTE LOCKOUT
 // ==================================================
 
-void stopPump() {
+void checkCycleLockout() {
+
+  if (!cycleLockout) {
+    return;
+  }
+
+  if (millis() - lockoutStartMillis >= cycleResetTime) {
+
+    cycleLockout = false;
+    wateringCycles = 0;
+
+    printTimestamp();
+
+    Serial.println("30-minute lockout completed");
+    Serial.println("Automatic watering cycle counter reset");
+    Serial.println("Watering cycles: 0/3");
+  }
+}
+
+// ==================================================
+// FINISH WATERING SEQUENCE
+// ==================================================
+
+void finishWatering(bool completed) {
+
+  bool wasAutomatic = wateringActive && !manualWatering;
 
   nrf_gpio_pin_clear(PUMP_PIN);
 
   if (pumpRunning) {
+
     lastPumpOff = millis();
     pumpHasStopped = true;
   }
@@ -341,14 +356,385 @@ void stopPump() {
     hasWatered = true;
 
     printTimestamp();
-    Serial.println("Watering sequence stopped");
+
+    if (completed) {
+
+      Serial.println("Watering sequence completed");
+
+    } else {
+
+      Serial.println("Watering sequence canceled");
+    }
   }
 
   pumpRunning = false;
   wateringActive = false;
   manualWatering = false;
 
+  wateringPaused = false;
+  waitingToResume = false;
+  interruptedPulse = false;
+
   pulseCount = 0;
+  remainingPulseTime = pulseOnTime;
+
+  if (wasAutomatic &&
+      wateringCycles >= maxWateringCycles) {
+
+    startCycleLockout();
+  }
+}
+
+// ==================================================
+// STOP WATERING SEQUENCE
+// ==================================================
+
+void stopPump() {
+
+  finishWatering(false);
+}
+
+// ==================================================
+// START NEW MOTOR PULSE
+// ==================================================
+
+void startPulse() {
+
+  if (!manualWatering &&
+      (!Bluefruit.connected() || disconnectPending)) {
+
+    return;
+  }
+
+  remainingPulseTime = pulseOnTime;
+
+  pulseCount++;
+
+  nrf_gpio_pin_set(PUMP_PIN);
+
+  pumpRunning = true;
+
+  pulseStartMillis = millis();
+
+  lastPumpOn = pulseStartMillis;
+  pumpHasStarted = true;
+
+  printTimestamp();
+
+  Serial.print("Pump ON - Pulse ");
+  Serial.print(pulseCount);
+  Serial.print("/");
+  Serial.println(totalPulses);
+}
+
+// ==================================================
+// RESUME INTERRUPTED MOTOR PULSE
+// ==================================================
+
+void resumePulse() {
+
+  if (!Bluefruit.connected() || disconnectPending) {
+    return;
+  }
+
+  // Do not increment pulseCount because this
+  // is the remainder of an existing pulse.
+
+  nrf_gpio_pin_set(PUMP_PIN);
+
+  pumpRunning = true;
+
+  pulseStartMillis = millis();
+
+  lastPumpOn = pulseStartMillis;
+  pumpHasStarted = true;
+
+  interruptedPulse = false;
+
+  printTimestamp();
+
+  Serial.print("Resuming pulse ");
+  Serial.print(pulseCount);
+  Serial.print("/");
+  Serial.println(totalPulses);
+
+  Serial.print("Remaining ON time: ");
+  Serial.print(remainingPulseTime);
+  Serial.println(" ms");
+}
+
+// ==================================================
+// START WATERING SEQUENCE
+// ==================================================
+
+void startPump(bool isManual) {
+
+  if (wateringActive) {
+
+    Serial.println("Watering already active");
+    return;
+  }
+
+  if (!Bluefruit.connected() || disconnectPending) {
+
+    Serial.println("Cannot start: BLE disconnected");
+    return;
+  }
+
+  wateringActive = true;
+  manualWatering = isManual;
+
+  wateringPaused = false;
+  waitingToResume = false;
+  interruptedPulse = false;
+
+  pulseCount = 0;
+  remainingPulseTime = pulseOnTime;
+
+  // If the connection drops before the first
+  // pulse starts, this allows a later retry.
+
+  pulseStartMillis = millis() - pulseOffTime;
+
+  printTimestamp();
+
+  if (manualWatering) {
+
+    Serial.println("Starting MANUAL watering sequence");
+
+  } else {
+
+    Serial.println("Starting AUTOMATIC watering sequence");
+  }
+
+  startPulse();
+}
+
+// ==================================================
+// PAUSE AUTOMATIC WATERING
+// ==================================================
+
+void pauseAutomaticWatering() {
+
+  if (!wateringActive || manualWatering) {
+    return;
+  }
+
+  waitingToResume = false;
+
+  if (wateringPaused) {
+    return;
+  }
+
+  unsigned long currentMillis = millis();
+
+  // Save the remaining ON time if the motor
+  // was running when Bluetooth disconnected.
+
+  if (pumpRunning) {
+
+    nrf_gpio_pin_clear(PUMP_PIN);
+
+    unsigned long elapsed =
+      currentMillis - pulseStartMillis;
+
+    pumpRunning = false;
+
+    lastPumpOff = currentMillis;
+    pumpHasStopped = true;
+
+    if (elapsed >= remainingPulseTime) {
+
+      remainingPulseTime = 0;
+      interruptedPulse = false;
+
+      // The pulse already completed.
+
+      if (pulseCount >= totalPulses) {
+
+        finishWatering(true);
+        return;
+      }
+
+    } else {
+
+      remainingPulseTime -= elapsed;
+
+      interruptedPulse = true;
+    }
+  }
+
+  wateringPaused = true;
+
+  printTimestamp();
+
+  Serial.println("Automatic watering sequence PAUSED");
+  Serial.println("Motor OFF");
+  Serial.println("Watering progress saved");
+
+  Serial.print("Current pulse: ");
+  Serial.print(pulseCount);
+  Serial.print("/");
+  Serial.println(totalPulses);
+
+  if (interruptedPulse) {
+
+    Serial.print("Remaining pulse time: ");
+    Serial.print(remainingPulseTime);
+    Serial.println(" ms");
+  }
+}
+
+// ==================================================
+// CHECK BLUETOOTH WATERING BEHAVIOR
+// ==================================================
+
+void checkBluetoothWatering() {
+
+  bool disconnectedEvent = disconnectPending;
+
+  if (disconnectedEvent) {
+
+    disconnectPending = false;
+
+    command = "";
+    discardCommand = false;
+  }
+
+  if (disconnectedEvent || !Bluefruit.connected()) {
+
+    // Manual watering is unaffected.
+
+    if (wateringActive && !manualWatering) {
+
+      pauseAutomaticWatering();
+    }
+
+    if (automaticMode && !automaticPaused) {
+
+      automaticPaused = true;
+
+      printTimestamp();
+
+      Serial.println("Automatic mode PAUSED");
+      Serial.println("Automatic mode remains enabled");
+    }
+
+    waitingToResume = false;
+
+    return;
+  }
+
+  // Bluetooth has reconnected.
+
+  if (automaticMode && automaticPaused) {
+
+    automaticPaused = false;
+
+    printTimestamp();
+
+    Serial.println("Automatic mode RESUMED");
+  }
+
+  // If a watering sequence was interrupted,
+  // wait two seconds before restarting the motor.
+
+  if (wateringActive &&
+      wateringPaused &&
+      !manualWatering &&
+      !waitingToResume) {
+
+    waitingToResume = true;
+    reconnectMillis = millis();
+
+    printTimestamp();
+
+    Serial.println("Bluetooth reconnected");
+    Serial.println("Waiting 2 seconds before resuming pump");
+  }
+}
+
+// ==================================================
+// CHECK PAUSED WATERING SEQUENCE
+// ==================================================
+
+void checkPausedWatering() {
+
+  if (!wateringPaused || !waitingToResume) {
+    return;
+  }
+
+  if (!Bluefruit.connected() || disconnectPending) {
+
+    waitingToResume = false;
+
+    return;
+  }
+
+  if (millis() - reconnectMillis < reconnectDelay) {
+    return;
+  }
+
+  // Check sensor before restarting the motor.
+
+  readSoilMoisture();
+
+  if (soilMoisture >= SENSOR_REMOVED) {
+
+    stopPump();
+
+    automaticMode = false;
+    automaticPaused = false;
+
+    Serial.println("WARNING: Sensor possibly removed");
+    Serial.println("Automatic watering disabled");
+
+    return;
+  }
+
+  // Do not resume if another disconnect
+  // occurred during the sensor reading.
+
+  if (!Bluefruit.connected() || disconnectPending) {
+
+    waitingToResume = false;
+
+    return;
+  }
+
+  wateringPaused = false;
+  waitingToResume = false;
+
+  printTimestamp();
+
+  Serial.println("Resuming unfinished watering sequence");
+
+  if (interruptedPulse) {
+
+    // Finish only the remaining ON time.
+
+    resumePulse();
+
+    // If a disconnect prevented the restart,
+    // preserve the interrupted pulse.
+
+    if (!pumpRunning) {
+      wateringPaused = true;
+    }
+
+  } else {
+
+    // Previous pulse finished, so start
+    // the next pulse in the sequence.
+
+    pulseStartMillis = millis() - pulseOffTime;
+
+    startPulse();
+
+    if (!pumpRunning) {
+      wateringPaused = true;
+    }
+  }
 }
 
 // ==================================================
@@ -357,53 +743,38 @@ void stopPump() {
 
 void checkPump() {
 
-  // Handle Bluetooth disconnection
-  if (!Bluefruit.connected()) {
+  checkBluetoothWatering();
 
-    // Disable automatic watering
-    if (automaticMode) {
-
-      automaticMode = false;
-
-      Serial.println(
-        "Automatic mode disabled: BLE disconnected"
-      );
-    }
-
-    // Stop an AUTOMATIC watering sequence
-    if (wateringActive && !manualWatering) {
-
-      stopPump();
-
-      printTimestamp();
-
-      Serial.println(
-        "Automatic watering stopped: BLE disconnected"
-      );
-    }
-
-    // Manual watering is allowed to continue.
-    // Do not return here.
+  if (!wateringActive) {
+    return;
   }
 
-  // Nothing to do if watering is inactive
-  if (!wateringActive) {
+  // Handle paused automatic watering.
+
+  if (wateringPaused) {
+
+    checkPausedWatering();
+
     return;
   }
 
   unsigned long currentMillis = millis();
 
   // ----------------------------------------------
-  // PUMP CURRENTLY ON
+  // MOTOR CURRENTLY ON
   // ----------------------------------------------
 
   if (pumpRunning) {
 
-    if (currentMillis - pulseStartMillis >= pulseOnTime) {
+    if (currentMillis - pulseStartMillis >=
+        remainingPulseTime) {
 
       nrf_gpio_pin_clear(PUMP_PIN);
 
       pumpRunning = false;
+      interruptedPulse = false;
+
+      remainingPulseTime = 0;
 
       pulseStartMillis = millis();
 
@@ -416,18 +787,9 @@ void checkPump() {
       Serial.print(pulseCount);
       Serial.println(" completed");
 
-      // All four pulses have finished
       if (pulseCount >= totalPulses) {
 
-        wateringActive = false;
-        manualWatering = false;
-
-        lastWateringMillis = millis();
-        hasWatered = true;
-
-        printTimestamp();
-
-        Serial.println("Watering sequence completed");
+        finishWatering(true);
 
         return;
       }
@@ -437,12 +799,21 @@ void checkPump() {
   }
 
   // ----------------------------------------------
-  // PUMP CURRENTLY OFF BETWEEN PULSES
+  // MOTOR CURRENTLY OFF BETWEEN PULSES
   // ----------------------------------------------
 
   else {
 
-    if (currentMillis - pulseStartMillis >= pulseOffTime) {
+    if (currentMillis - pulseStartMillis >=
+        pulseOffTime) {
+
+      if (!manualWatering &&
+          (!Bluefruit.connected() || disconnectPending)) {
+
+        checkBluetoothWatering();
+
+        return;
+      }
 
       startPulse();
     }
@@ -459,19 +830,17 @@ void checkAutomaticWatering() {
     return;
   }
 
-  if (!Bluefruit.connected()) {
-    return;
-  }
+  // Sensor removal protection remains active
+  // even when Bluetooth is disconnected.
 
-  // Check whether the sensor has been removed
   if (soilMoisture >= SENSOR_REMOVED) {
 
-    // Do not interrupt an active manual sequence
     if (!manualWatering) {
       stopPump();
     }
 
     automaticMode = false;
+    automaticPaused = false;
 
     Serial.println("WARNING: Sensor possibly removed");
     Serial.println("Automatic watering disabled");
@@ -479,35 +848,65 @@ void checkAutomaticWatering() {
     return;
   }
 
+  checkCycleLockout();
+
+  if (cycleLockout) {
+    return;
+  }
+
+  if (!Bluefruit.connected() ||
+      automaticPaused ||
+      disconnectPending) {
+
+    return;
+  }
+
+  // A paused watering sequence is still active.
+  // Do not start a new watering cycle.
+
   if (wateringActive) {
     return;
   }
 
-  // Enforce cooldown between watering cycles
+  // Enforce 60-second cooldown between cycles.
+
   if (hasWatered &&
       millis() - lastWateringMillis < wateringCooldown) {
 
     return;
   }
 
-  // Prevent excessive automatic watering
-  if (wateringCycles >= maxWateringCycles) {
+  // Reset consecutive cycles if soil is moist.
 
-    automaticMode = false;
+  if (soilMoisture < WATER_THRESHOLD) {
 
-    Serial.println("Maximum watering cycles reached");
-    Serial.println("Automatic watering disabled");
+    if (wateringCycles > 0) {
+
+      wateringCycles = 0;
+
+      printTimestamp();
+
+      Serial.println("Soil sufficiently moist");
+      Serial.println("Watering cycle counter reset");
+    }
 
     return;
   }
 
-  // Check if the soil needs water
+  if (wateringCycles >= maxWateringCycles) {
+
+    startCycleLockout();
+
+    return;
+  }
+
+  // Start a new automatic watering cycle.
+
   if (soilMoisture >= WATER_THRESHOLD) {
 
     Serial.println("Dry soil detected");
     Serial.println("Automatic watering started");
 
-    // FALSE = automatic watering
     startPump(false);
 
     if (wateringActive) {
@@ -544,7 +943,6 @@ void processCommand(String cmd) {
 
     Serial.println("Manual watering requested");
 
-    // TRUE = manual watering
     startPump(true);
   }
 
@@ -557,6 +955,7 @@ void processCommand(String cmd) {
     stopPump();
 
     automaticMode = false;
+    automaticPaused = false;
 
     Serial.println("Watering stopped");
     Serial.println("Automatic mode disabled");
@@ -568,6 +967,13 @@ void processCommand(String cmd) {
 
   else if (cmd == "AUTO") {
 
+    if (automaticMode) {
+
+      Serial.println("Automatic mode already enabled");
+
+      return;
+    }
+
     stopPump();
 
     readSoilMoisture();
@@ -575,6 +981,7 @@ void processCommand(String cmd) {
     if (soilMoisture >= SENSOR_REMOVED) {
 
       automaticMode = false;
+      automaticPaused = false;
 
       Serial.println("Cannot enable automatic mode");
       Serial.println("Check soil moisture sensor");
@@ -583,9 +990,16 @@ void processCommand(String cmd) {
     }
 
     automaticMode = true;
-    wateringCycles = 0;
+    automaticPaused = false;
+
+    checkCycleLockout();
 
     Serial.println("Automatic mode enabled");
+
+    if (cycleLockout) {
+
+      Serial.println("30-minute lockout remains active");
+    }
   }
 
   // ----------------------------------------------
@@ -595,6 +1009,7 @@ void processCommand(String cmd) {
   else if (cmd == "MANUAL") {
 
     automaticMode = false;
+    automaticPaused = false;
 
     stopPump();
 
@@ -612,7 +1027,30 @@ void processCommand(String cmd) {
     transmitData();
 
     Serial.print("Operating mode: ");
-    Serial.println(automaticMode ? "AUTO" : "MANUAL");
+
+    if (automaticMode) {
+
+      if (automaticPaused) {
+
+        Serial.println("AUTO (BLE PAUSED)");
+
+      } else if (cycleLockout) {
+
+        Serial.println("AUTO (30-MINUTE LOCKOUT)");
+
+      } else if (wateringPaused) {
+
+        Serial.println("AUTO (WAITING TO RESUME)");
+
+      } else {
+
+        Serial.println("AUTO (ACTIVE)");
+      }
+
+    } else {
+
+      Serial.println("MANUAL");
+    }
 
     Serial.print("Pump status: ");
     Serial.println(pumpRunning ? "ON" : "OFF");
@@ -621,7 +1059,14 @@ void processCommand(String cmd) {
 
     if (wateringActive) {
 
-      Serial.println("ACTIVE");
+      if (wateringPaused) {
+
+        Serial.println("PAUSED");
+
+      } else {
+
+        Serial.println("ACTIVE");
+      }
 
       Serial.print("Watering type: ");
       Serial.println(
@@ -633,6 +1078,13 @@ void processCommand(String cmd) {
       Serial.print("/");
       Serial.println(totalPulses);
 
+      if (interruptedPulse) {
+
+        Serial.print("Remaining pulse time: ");
+        Serial.print(remainingPulseTime);
+        Serial.println(" ms");
+      }
+
     } else {
 
       Serial.println("INACTIVE");
@@ -642,6 +1094,61 @@ void processCommand(String cmd) {
     Serial.print(wateringCycles);
     Serial.print("/");
     Serial.println(maxWateringCycles);
+
+    // --------------------------------------------
+    // REMAINING COOLDOWN
+    // --------------------------------------------
+
+    unsigned long elapsed = millis() - lastWateringMillis;
+
+    if (wateringActive) {
+
+      Serial.println("Cooldown begins after watering ends");
+
+    } else if (hasWatered &&
+               elapsed < wateringCooldown) {
+
+      unsigned long remaining =
+        wateringCooldown - elapsed;
+
+      Serial.print("Cooldown remaining: ");
+      Serial.print((remaining + 999) / 1000);
+      Serial.println(" seconds");
+
+    } else {
+
+      Serial.println("Cooldown remaining: 0 seconds");
+    }
+
+    // --------------------------------------------
+    // REMAINING LOCKOUT
+    // --------------------------------------------
+
+    if (cycleLockout) {
+
+      unsigned long lockoutElapsed =
+        millis() - lockoutStartMillis;
+
+      unsigned long remaining = 0;
+
+      if (lockoutElapsed < cycleResetTime) {
+
+        remaining = cycleResetTime - lockoutElapsed;
+      }
+
+      unsigned long remainingSeconds =
+        (remaining + 999) / 1000;
+
+      Serial.print("Lockout remaining: ");
+      Serial.print(remainingSeconds / 60);
+      Serial.print(" minutes, ");
+      Serial.print(remainingSeconds % 60);
+      Serial.println(" seconds");
+
+    } else {
+
+      Serial.println("30-minute lockout: INACTIVE");
+    }
   }
 
   else {
@@ -656,7 +1163,7 @@ void processCommand(String cmd) {
 
 void receiveCommands() {
 
-  if (!Bluefruit.connected()) {
+  if (!Bluefruit.connected() || disconnectPending) {
 
     command = "";
     discardCommand = false;
@@ -665,6 +1172,10 @@ void receiveCommands() {
   }
 
   while (bleuart.available()) {
+
+    if (!Bluefruit.connected() || disconnectPending) {
+      break;
+    }
 
     char received = bleuart.read();
 
@@ -702,7 +1213,6 @@ void setup() {
 
   Serial.begin(115200);
 
-  // Initialize pump safely in the OFF state
   nrf_gpio_pin_clear(PUMP_PIN);
   nrf_gpio_cfg_output(PUMP_PIN);
 
@@ -723,7 +1233,11 @@ void setup() {
   );
 
   Serial.println(
-    "Automatic watering stops during BLE disconnect"
+    "Automatic watering pauses during BLE disconnect"
+  );
+
+  Serial.println(
+    "Interrupted automatic pulses resume after reconnect"
   );
 
   Serial.print("Pulse ON time: ");
@@ -734,6 +1248,20 @@ void setup() {
 
   Serial.print("Total pulses: ");
   Serial.println(totalPulses);
+
+  Serial.print("Reconnect delay: ");
+  Serial.println(reconnectDelay);
+
+  Serial.print("Automatic watering cooldown: ");
+  Serial.print(wateringCooldown / 1000);
+  Serial.println(" seconds");
+
+  Serial.print("Maximum consecutive cycles: ");
+  Serial.println(maxWateringCycles);
+
+  Serial.print("Cycle reset time: ");
+  Serial.print(cycleResetTime / 60000);
+  Serial.println(" minutes");
 }
 
 // ==================================================
@@ -744,7 +1272,11 @@ void loop() {
 
   checkPump();
 
+  checkCycleLockout();
+
   receiveCommands();
+
+  checkPump();
 
   unsigned long currentMillis = millis();
 
@@ -754,8 +1286,12 @@ void loop() {
 
     readSoilMoisture();
 
-    transmitData();
+    checkPump();
 
     checkAutomaticWatering();
+
+    transmitData();
+
+    checkPump();
   }
 }
