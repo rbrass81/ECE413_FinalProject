@@ -25,8 +25,8 @@ char lastAck[9] = "00000000";
 int soilMoisture = 0;
 float moisturePercent = 0;
 
-const int WET_SOIL = NODE_ID == 1 ? 0 : 1500;  // Replace first 0 with soil-01 wet ADC.
-const int DRY_SOIL = NODE_ID == 1 ? 0 : 2200;  // Replace first 0 with soil-01 dry ADC.
+const int WET_SOIL = NODE_ID == 1 ? 1200 : 1500;
+const int DRY_SOIL = NODE_ID == 1 ? 3000 : 2200;
 uint8_t moistureThreshold = 43;  // 43% corresponds to about 1900 ADC.
 const int SENSOR_REMOVED = 2800;
 
