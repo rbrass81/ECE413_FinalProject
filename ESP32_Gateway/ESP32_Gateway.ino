@@ -23,11 +23,11 @@ const unsigned long wifiCheckInterval = 30000;
 // AWS MQTT CONFIGURATION
 // ==================================================
 
-const char* DEVICE_ID = "soil-01";
+const char* DEVICE_ID = "soil-02";
 const char* MQTT_CLIENT_ID = "pot-gateway";
 
-const char* MQTT_STATE_TOPIC = "pot/soil-01/state";
-const char* MQTT_COMMAND_TOPIC = "pot/soil-01/cmd";
+const char* MQTT_STATE_TOPIC = "pot/soil-02/state";
+const char* MQTT_COMMAND_TOPIC = "pot/soil-02/cmd";
 
 esp_mqtt_client_handle_t mqtt = nullptr;
 
@@ -72,23 +72,41 @@ BLERemoteCharacteristic* rx = nullptr;
 bool previouslyConnected = false;
 
 // ==================================================
-// SOIL MOISTURE CONFIGURATION
+// JSON CONFIGURATION
 // ==================================================
 
-const int WET_SOIL = 1500;
-const int DRY_SOIL = 2200;
-const int SENSOR_REMOVED = 2800;
+constexpr size_t JSON_CAPACITY = 220;
 
 struct MoistureReport {
 
-  int raw;
+  char json[JSON_CAPACITY];
 };
 
 QueueHandle_t moistureReports;
 
-int soilMoisture = 0;
+char jsonBuffer[JSON_CAPACITY];
+
+size_t jsonLength = 0;
+
+bool collectingJson = false;
+
+portMUX_TYPE jsonMux = portMUX_INITIALIZER_UNLOCKED;
 
 String command = "";
+
+// ==================================================
+// RESET JSON RECEIVER
+// ==================================================
+
+void resetJsonReceiver() {
+
+  portENTER_CRITICAL(&jsonMux);
+
+  jsonLength = 0;
+  collectingJson = false;
+
+  portEXIT_CRITICAL(&jsonMux);
+}
 
 // ==================================================
 // WIFI SETUP
@@ -413,7 +431,7 @@ void checkCloud() {
 }
 
 // ==================================================
-// RECEIVE BLE SOIL MOISTURE
+// RECEIVE JSON FROM NRF52840
 // ==================================================
 
 void onReading(
@@ -423,39 +441,84 @@ void onReading(
   bool isNotify
 ) {
 
-  char packet[32];
+  // JSON may arrive in multiple BLE notifications.
+  // Collect the characters until a newline arrives.
 
-  if (length == 0 || length >= sizeof(packet)) {
+  for (size_t i = 0; i < length; i++) {
 
-    return;
+    char c = (char)data[i];
+
+    MoistureReport report{};
+
+    bool complete = false;
+
+    portENTER_CRITICAL(&jsonMux);
+
+    // Beginning of a new JSON message.
+
+    if (c == '{') {
+
+      jsonLength = 0;
+      collectingJson = true;
+    }
+
+    if (collectingJson) {
+
+      // Newline indicates the end of the message.
+
+      if (c == '\n') {
+
+        if (jsonLength > 0 &&
+            jsonBuffer[jsonLength - 1] == '}') {
+
+          memcpy(
+            report.json,
+            jsonBuffer,
+            jsonLength
+          );
+
+          report.json[jsonLength] = '\0';
+
+          complete = true;
+        }
+
+        collectingJson = false;
+        jsonLength = 0;
+
+      } else if (c != '\r') {
+
+        // Add character to the JSON buffer.
+
+        if (jsonLength < JSON_CAPACITY - 1) {
+
+          jsonBuffer[jsonLength++] = c;
+
+        } else {
+
+          // Discard messages that exceed the buffer.
+
+          collectingJson = false;
+          jsonLength = 0;
+        }
+      }
+    }
+
+    portEXIT_CRITICAL(&jsonMux);
+
+    // Queue the completed JSON for the main loop.
+
+    if (complete) {
+
+      xQueueOverwrite(moistureReports, &report);
+    }
   }
-
-  memcpy(packet, data, length);
-
-  packet[length] = '\0';
-
-  int receivedMoisture;
-
-  if (sscanf(packet, "%d", &receivedMoisture) != 1) {
-
-    Serial.print("Unexpected BLE data: ");
-    Serial.println(packet);
-
-    return;
-  }
-
-  MoistureReport report{};
-
-  report.raw = receivedMoisture;
-
-  xQueueOverwrite(moistureReports, &report);
 }
 
 // ==================================================
-// PUBLISH SOIL MOISTURE TO AWS
+// PUBLISH JSON TO AWS
 // ==================================================
 
-void publishMoisture(int raw) {
+void publishMoisture(const char* json) {
 
   if (mqtt == nullptr) {
     return;
@@ -466,33 +529,8 @@ void publishMoisture(int raw) {
     return;
   }
 
-  float moisturePercent =
-    (float)(DRY_SOIL - raw) /
-    (DRY_SOIL - WET_SOIL) * 100.0;
-
-  moisturePercent = constrain(
-    moisturePercent,
-    0.0,
-    100.0
-  );
-
-  bool valid =
-    raw >= 0 && raw < SENSOR_REMOVED;
-
-  char json[160];
-
-  snprintf(
-    json,
-    sizeof(json),
-    "{\"deviceId\":\"%s\","
-    "\"raw\":%d,"
-    "\"moisture\":%u,"
-    "\"valid\":%s}",
-    DEVICE_ID,
-    raw,
-    (unsigned int)(moisturePercent + 0.5f),
-    valid ? "true" : "false"
-  );
+  // Forward the JSON directly to AWS.
+  // No additional calculations are necessary.
 
   int messageId = esp_mqtt_client_enqueue(
     mqtt,
@@ -516,7 +554,7 @@ void publishMoisture(int raw) {
 }
 
 // ==================================================
-// PROCESS MOISTURE REPORTS
+// PROCESS JSON REPORTS
 // ==================================================
 
 void processMoistureReports() {
@@ -529,12 +567,10 @@ void processMoistureReports() {
         0
       ) == pdTRUE) {
 
-    soilMoisture = report.raw;
+    Serial.print("Received JSON: ");
+    Serial.println(report.json);
 
-    Serial.print("Soil moisture: ");
-    Serial.println(soilMoisture);
-
-    publishMoisture(soilMoisture);
+    publishMoisture(report.json);
   }
 }
 
@@ -721,6 +757,10 @@ bool connectToNode(BLEAdvertisedDevice& node) {
 
   Serial.println("Registering for notifications...");
 
+  // Clear any incomplete JSON from a previous connection.
+
+  resetJsonReceiver();
+
   tx->registerForNotify(onReading);
 
   Serial.println("Notification registration finished.");
@@ -843,6 +883,8 @@ void loop() {
   // ----------------------------------------------
 
   if (previouslyConnected) {
+
+    resetJsonReceiver();
 
     Serial.println("Bluetooth disconnected.");
 

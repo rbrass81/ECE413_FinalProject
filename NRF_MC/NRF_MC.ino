@@ -271,24 +271,78 @@ void readSoilMoisture() {
 }
 
 // ==================================================
-// TRANSMIT SOIL MOISTURE
+// TRANSMIT JSON DATA
 // ==================================================
 
 void transmitData() {
 
-  if (Bluefruit.connected() &&
-      bleuart.notifyEnabled()) {
+  if (!Bluefruit.connected() ||
+      !bleuart.notifyEnabled()) {
 
-    String packet = String(soilMoisture);
+    return;
+  }
 
-    size_t bytesSent = bleuart.write(
-      (const uint8_t*)packet.c_str(),
-      packet.length()
+  // Round moisture percentage to an integer.
+
+  const unsigned int moisture =
+    (unsigned int)(moisturePercent + 0.5f);
+
+  // Convert the raw watering threshold to a percentage.
+
+  const unsigned int threshold =
+    (unsigned int)(
+      100.0f * (DRY_SOIL - WATER_THRESHOLD) /
+      (DRY_SOIL - WET_SOIL) + 0.5f
     );
 
-    Serial.print("Bytes sent: ");
-    Serial.println(bytesSent);
+  // Check whether the sensor reading is valid.
+
+  const bool valid =
+    soilMoisture >= 0 &&
+    soilMoisture < SENSOR_REMOVED;
+
+  // Construct the JSON message.
+
+  char packet[220];
+
+  int length = snprintf(
+    packet,
+    sizeof(packet),
+
+    "{\"deviceId\":\"soil-02\","
+    "\"raw\":%d,"
+    "\"moisture\":%u,"
+    "\"mode\":\"%s\","
+    "\"output\":%s,"
+    "\"threshold\":%u,"
+    "\"valid\":%s,"
+    "\"ack\":\"00000000\"}\n",
+
+    soilMoisture,
+    moisture,
+    automaticMode ? "auto" : "manual",
+    pumpRunning ? "true" : "false",
+    threshold,
+    valid ? "true" : "false"
+  );
+
+  // Make sure the JSON fits inside the buffer.
+
+  if (length <= 0 ||
+      length >= (int)sizeof(packet)) {
+
+    return;
   }
+
+  // Transmit the JSON message over BLE.
+
+  size_t bytesSent = bleuart.write(
+    (const uint8_t*)packet,
+    (size_t)length
+  );
+
+  Serial.print("JSON bytes sent: ");
+  Serial.println(bytesSent);
 }
 
 // ==================================================
@@ -1099,7 +1153,8 @@ void processCommand(String cmd) {
     // REMAINING COOLDOWN
     // --------------------------------------------
 
-    unsigned long elapsed = millis() - lastWateringMillis;
+    unsigned long elapsed =
+      millis() - lastWateringMillis;
 
     if (wateringActive) {
 
@@ -1188,9 +1243,8 @@ void receiveCommands() {
 
       command = "";
       discardCommand = false;
-    }
 
-    else if (received != '\r' && !discardCommand) {
+    } else if (received != '\r' && !discardCommand) {
 
       if (command.length() < 64) {
 
