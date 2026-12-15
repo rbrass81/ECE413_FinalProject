@@ -8,7 +8,11 @@ SmartPlant monitors two pots and waters each independently. Each pot has a capac
 
 ## Grader access
 
-Use the existing owner account for testing both pumps. The demo email and password belong in the private D2L submission only. A newly registered account needs linking codes and receives view-only access to devices that already have an owner.
+Use the login credentials of - 
+email: rbrass@arizona.edu
+password: Ryan123!!!
+
+This is a viewer only instance so switching between manual and automatic modes will not function. However, this user activity can be seen in the project demonstration video provided above.
 
 ## Using the dashboard
 
